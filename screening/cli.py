@@ -75,8 +75,9 @@ def operation(desk, actor_id, name, body, at):
 
 
 def _envelope(body):
-    fields(body, ("envelope", "expected"), ("channel",))
-    return release.verify(body["envelope"], expected=body["expected"], channel=body.get("channel"))
+    fields(body, ("envelope", "expected"), ("channel", "plans"))
+    return release.verify(body["envelope"], expected=body["expected"], channel=body.get("channel"),
+                          plans=body.get("plans"))
 
 
 def parser():

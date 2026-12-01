@@ -59,8 +59,8 @@ def _scan_valid(desk, row, serialized):
     pkg, bundle = package.load(desk, row["package"], row["package_revision"])
     current = policy.read(desk, row["channel"], row["policy_revision"])
     snapshot = desk.find("SELECT * FROM catalogue WHERE sequence=?", (row["catalog_sequence"],), "扫描公告")
-    calculated = detect.evaluate(pkg, bundle, row["channel"], current, snapshot,
-                                 catalog.as_of(desk, snapshot["sequence"]))
+    calculated = detect.verdict(pkg, bundle, row["channel"], current, snapshot,
+                                catalog.as_of(desk, snapshot["sequence"]), row["plan"])
     stored = desk.rows("SELECT id,body FROM finding_rows WHERE scan=? ORDER BY id", row["id"])
     material = {item["id"]: json.loads(item["body"]) for item in stored}
     expected = {item["id"]: item for item in calculated["findings"]}
@@ -103,7 +103,12 @@ def reconcile(desk, actor, _at, body):
                 content = json.loads(specimen["body"])
                 release.verify({"digest": specimen["digest"], "release": content},
                                expected=specimen["digest"], channel=row["channel"])
-                need(content["scan_digest"] == hash_record(stored), "integrity", "发布件对应的审查无法复算")
+                linked = [item for item in content["plans"] if item["scan"] == row["id"]]
+                need(linked, "integrity", "发布件没有引用对应审查")
+                for item in linked:
+                    plan_row = detect.details(desk, actor, item["scan"])
+                    need(item["scan_digest"] == hash_record(json.loads(plan_row["result"])),
+                         "integrity", "发布件对应的审查无法复算")
             except ValueError:
                 issues.append({"kind": "release-proof-mismatch", "release": specimen["id"], "scan": row["id"]})
         result["checks"] += 1
@@ -171,13 +176,19 @@ def release_basis(desk, actor, _at, body):
     scan = detect.details(desk, actor, specimen["scan"])
     stored = json.loads(scan["result"])
     need(
-        content["scan_digest"] == hash_record(stored)
-        and content["package_digest"] == stored["package_digest"]
+        content["package_digest"] == stored["package_digest"]
         and content["policy_digest"] == stored["policy_digest"]
-        and content["catalogue_digest"] == stored["catalogue_digest"],
+        and content["catalogue_digest"] == stored["catalogue_digest"]
+        and any(item["scan"] == scan["id"] and item["scan_digest"] == hash_record(stored)
+                for item in content["plans"]),
         "integrity",
         "发布件裁决依据与初始审查不同",
     )
+    plan_rows = []
+    for item in content["plans"]:
+        current = detect.details(desk, actor, item["scan"])
+        plan_rows.append({"plan": item["plan"], "scan": current["id"],
+                          "scan_digest": item["scan_digest"], "reviewed_findings": item["review"]})
     need(_scan_valid(desk, scan, stored), "integrity", "发布件依据无法按原样复算")
     return {
         "release": specimen["id"],
@@ -185,7 +196,9 @@ def release_basis(desk, actor, _at, body):
         "issued_at": specimen["issued_at"],
         "retired_at": specimen["retired_at"],
         "scan": scan["id"],
-        "reviewed_findings": content["review"],
+        "plans": plan_rows,
+        "unknown_plans": content["unknown_plans"],
+        "scope_digest": content["scope_digest"],
         "policy_digest": content["policy_digest"],
         "catalogue_digest": content["catalogue_digest"],
         "transfer": transferred,

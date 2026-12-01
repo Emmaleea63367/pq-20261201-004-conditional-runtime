@@ -3,14 +3,15 @@
 import json
 
 from .catalog import LEVELS
-from .input import choose, encode, fields, flag, hash_record, identifier, integer, need
-from .package import AUDIENCES
+from .input import choose, encode, fields, flag, hash_record, identifier, integer, need, settings
+from .package import AUDIENCES, SETTING_VALUES
 
 
 def normalize(body):
     fields(body, ("id", "revision", "audience", "minimum_block", "allow_remote", "allow_workbook",
-                  "allow_exceptions", "exception_limit", "catalog_max_age", "scan_max_age"))
-    return {
+                  "allow_exceptions", "exception_limit", "catalog_max_age", "scan_max_age"),
+           ("settings",))
+    rule = {
         "id": identifier(body["id"], "发行渠道"),
         "revision": integer(body["revision"], "策略版次", 1),
         "audience": choose(body["audience"], AUDIENCES, "受众"),
@@ -21,7 +22,24 @@ def normalize(body):
         "exception_limit": integer(body["exception_limit"], "例外最长有效秒数", 1, 7 * 86400),
         "catalog_max_age": integer(body["catalog_max_age"], "公告最长有效秒数", 1, 90 * 86400),
         "scan_max_age": integer(body["scan_max_age"], "扫描最长有效秒数", 1, 30 * 86400),
+        "settings": settings(body.get("settings", {}), "渠道允许的本地设置", SETTING_VALUES),
     }
+    need(not rule["settings"].get("remote_fetch") or rule["allow_remote"],
+         "format", "渠道标签允许远程资料时才能在设置中启用远程加载")
+    need(not rule["settings"].get("inline_workbook") or rule["allow_workbook"],
+         "format", "渠道标签允许工作簿时才能在设置中启用内嵌工作簿")
+    return rule
+
+
+def read(desk, channel, revision=None):
+    identifier(channel, "发行渠道")
+    if revision is None:
+        row = desk.find("SELECT body FROM channels WHERE id=?", (channel,), "当前策略")
+    else:
+        row = desk.find("SELECT body FROM channel_history WHERE id=? AND revision=?", (channel, revision), "历史策略")
+    rule = json.loads(row["body"])
+    rule.setdefault("settings", {})
+    return rule
 
 
 def install(desk, actor, at, body):

@@ -137,3 +137,62 @@ def indexed(values, field, key):
         need(index not in result, "duplicate", f"{field}编号重复")
         result[index] = value
     return result
+
+
+def choosing(value, field, allowed):
+    """确认切换项取值属于该设置声明的范围（区分布尔与文本）。"""
+    need(
+        any(type(option) is type(value) and option == value for option in allowed),
+        "format",
+        f"{field}的取值不在可选范围内",
+    )
+    return value
+
+
+def settings(value, field, allowed):
+    """校验一组明确的本地切换项；所有设置项必须完整给出确定取值。"""
+    need(isinstance(value, Mapping), "format", f"{field}应为对象")
+    need(not set(value).difference(allowed), "format", f"{field}含未知设置项")
+    missing = set(allowed).difference(value)
+    need(not missing, "format", f"{field}缺少切换项：" + ", ".join(sorted(missing)))
+    return {name: choosing(value[name], f"{field}的 {name}", allowed[name]) for name in allowed}
+
+
+def partial_choices(value, field, allowed):
+    """只约束列出的切换项，缺项表示不因该设置启用。"""
+    need(isinstance(value, Mapping), "format", f"{field}应为对象")
+    need(not set(value).difference(allowed), "format", f"{field}含未知设置项")
+    need(value, "format", f"{field}至少需要一项具体条件")
+    return {name: choosing(value[name], f"{field}的 {name}", allowed[name]) for name in value}
+
+
+def profile_entry(value, allowed):
+    """一段明确的本地设置；只声明它负责切换的项，供组合时合并。"""
+    fields(value, ("id", "label", "settings"))
+    label = text(value["label"], "配置说明", 160)
+    return {
+        "id": identifier(value["id"], "配置编号"),
+        "label": label,
+        "settings": partial_choices(value["settings"], "本地配置", allowed),
+    }
+
+
+def load_plan(value, allowed):
+    """允许的配置组合：只能是已列出配置的明确组合。"""
+    fields(value, ("name", "profiles"))
+    name = identifier(value["name"], "组合名称")
+    entries = sequence(value["profiles"], "配置组合", minimum=1, limit=64)
+    profiles = []
+    for entry in entries:
+        fields(entry, ("profile", "review"))
+        profiles.append({
+            "profile": identifier(entry["profile"], "配置编号"),
+            "review": choose(entry["review"], ("reviewed", "provisional"), "配置复核状态"),
+        })
+    ids = [item["profile"] for item in profiles]
+    need(len(ids) == len(set(ids)), "duplicate", "配置组合含重复配置")
+    return {"name": name, "profiles": profiles}
+
+
+def settings_key(value, names):
+    return tuple(value[name] for name in names)

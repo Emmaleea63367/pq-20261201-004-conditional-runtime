@@ -19,24 +19,31 @@ def review_queue(desk, actor, at, body):
     rows = desk.rows("""
         WITH newest AS (
             SELECT s.*, ROW_NUMBER() OVER (
-                PARTITION BY package ORDER BY package_revision DESC,checked_at DESC,id DESC
+                PARTITION BY package,plan ORDER BY package_revision DESC,checked_at DESC,id DESC
             ) AS rank
             FROM scans AS s WHERE channel=? AND package>?
         )
-        SELECT * FROM newest WHERE rank=1 ORDER BY package
+        SELECT * FROM newest WHERE rank=1 ORDER BY package,plan
     """, channel, after)
     collected = []
     for row in rows:
         state = release.assess(desk, row, at)
         emission = desk.row("""
-            SELECT id,digest,scan FROM releases
+            SELECT id,digest,scan,body FROM releases
             WHERE package=? AND channel=? AND retired_at IS NULL
         """, row["package"], row["channel"])
+        released = set()
+        if emission is not None:
+            content = json.loads(emission["body"])
+            if content["revision"] == row["package_revision"]:
+                released = set(json.loads(emission["body"])["plans"])
+            else:
+                emission = None
         if state["stale_reasons"]:
             label = "stale"
         elif not state["eligible"]:
             label = "blocked"
-        elif emission and emission["scan"] == row["id"]:
+        elif emission and row["plan"] in released:
             current = release.check(desk, actor, at, {"id": emission["id"]})
             label = "issued" if current["active"] else "ready"
         else:
@@ -46,9 +53,11 @@ def review_queue(desk, actor, at, body):
         collected.append({
             "package": row["package"],
             "revision": row["package_revision"],
+            "plan": row["plan"],
             "scan": row["id"],
             "checked_at": row["checked_at"],
             "stage": label,
+            "complete": state["plan_complete"],
             "blocking_count": len(state["blocking"]),
             "stale_reasons": state["stale_reasons"],
             "previous_release": emission["id"] if emission else None,
@@ -56,7 +65,8 @@ def review_queue(desk, actor, at, body):
         if len(collected) > limit:
             break
     items = collected[:limit]
-    return {"channel": channel, "items": items, "next": items[-1]["package"] if len(collected) > limit else None}
+    return {"channel": channel, "items": items,
+            "next": items[-1]["package"] if len(collected) > limit else None}
 
 
 def finding_queue(desk, actor, at, body):
@@ -113,6 +123,8 @@ def release_history(desk, actor, at, body):
             "retired_reason": row["retired_reason"],
             "active": live["active"] if live else False,
             "files": len(data["files"]),
+            "plans": [entry["plan"] for entry in data["plans"]],
+            "unknown_plans": data["unknown_plans"],
         })
     cursor = {"time": items[-1]["issued_at"], "id": items[-1]["id"]} if len(rows) > limit else None
     return {"channel": channel, "package": package_id, "items": items, "before": cursor}
@@ -133,12 +145,15 @@ def series(desk, actor, _at, body):
             continue
         count = desk.scalar("SELECT COUNT(*) FROM scans WHERE package=? AND channel=? AND package_revision=?",
                             id_value, channel, row["revision"])
+        available = package.plans(data["routes"][channel])
         revisions.append({
             "revision": row["revision"],
             "digest": row["digest"],
             "parent": data["parent"],
             "received_at": row["received_at"],
             "scan_count": count,
+            "plans": sorted(available),
+            "unverified_plans": sorted(name for name, item in available.items() if not item["complete"]),
             "route_assets": len(package.visible_assets(data, channel)),
         })
         if len(revisions) > limit:

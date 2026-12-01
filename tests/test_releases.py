@@ -10,6 +10,15 @@ from screening.state import Desk
 from tests.world import World
 
 
+def _issue(world, id_value, scan, **extra):
+    """按当前审查的配置变体发件；显式写出包、渠道与配置，避免把全部配置一并放行。"""
+    record = dict(id=id_value, package=scan["package"],
+                  revision=scan["revision"], channel=scan["channel"],
+                  plans=[scan["plan"]], previous=None)
+    record.update(extra)
+    return world.run("publisher", "issue-release", record)
+
+
 class Releases(unittest.TestCase):
     def setUp(self):
         self.w = World(self)
@@ -42,9 +51,9 @@ class Releases(unittest.TestCase):
         allowed = self._exception()
         decision = self.w.run("publisher", "release-status", {"scan": "old"})
         self.assertTrue(decision["eligible"])
-        issued = self.w.run("publisher", "issue-release", {"id": "temporary", "scan": "old", "previous": None})
+        issued = _issue(self.w, "temporary", self.w.run("analyst", "show-scan", {"id": "old"}))
         envelope = self.w.run("publisher", "export-release", {"id": issued["id"]})
-        self.assertEqual(envelope["release"]["review"][0]["exception"], allowed["id"])
+        self.assertEqual(envelope["release"]["plans"][0]["review"][0]["exception"], allowed["id"])
         retry_scan = self.w.scan("retry")
         self.assertEqual(retry_scan["findings"][0]["id"], allowed["finding"])
         self.assertFalse(self.w.run("publisher", "release-status", {"scan": retry_scan["id"]})["eligible"])
@@ -53,7 +62,7 @@ class Releases(unittest.TestCase):
         self.assertFalse(self.w.run("publisher", "check-release", {"id": issued["id"]})["active"])
         self.w.rejects("blocked", "publisher", "export-release", {"id": issued["id"]})
         historical = self.w.run("auditor", "release-basis", {"id": issued["id"], "digest": issued["digest"]})
-        self.assertEqual(historical["reviewed_findings"][0]["exception"], allowed["id"])
+        self.assertEqual(historical["plans"][0]["reviewed_findings"][0]["exception"], allowed["id"])
 
     def test_exception_applicant_cannot_review_as_same_organization(self):
         self.w.run("admin", "add-member", {
@@ -72,7 +81,7 @@ class Releases(unittest.TestCase):
 
     def test_security_scope_and_revocation_restrict_actual_deliveries(self):
         entry = self._exception()
-        issued = self.w.run("publisher", "issue-release", {"id": "temporary", "scan": "old", "previous": None})
+        issued = _issue(self.w, "temporary", self.w.run("analyst", "show-scan", {"id": "old"}))
         self.w.run("admin", "add-member", {
             "id": "partner-security",
             "role": "security",
@@ -108,7 +117,7 @@ class Releases(unittest.TestCase):
         self.w.run("admin", "install-policy", revision)
         self.w.rejects("blocked", "publisher", "export-release", {"id": id_value})
         check = self.w.run("auditor", "check-release", {"id": id_value})
-        self.assertEqual(check["assessment"]["stale_reasons"], ["policy-updated"])
+        self.assertEqual(check["assessment"]["plans"][0]["assessment"]["stale_reasons"], ["policy-updated"])
         self.assertFalse(check["active"])
         offline = verify(envelope, expected=issued["digest"], channel="public-web")
         self.assertEqual(offline["revision"], 2)
@@ -133,8 +142,9 @@ class Releases(unittest.TestCase):
                          ["catalogue-out-of-date", "scan-out-of-date"])
 
     def test_two_concurrent_issuers_cannot_replace_same_active_baseline(self):
-        self.w.candidate()
-        request = {"scan": "new", "previous": None}
+        candidate, scan = self.w.candidate()
+        request = {"package": candidate["id"], "revision": 2, "channel": "public-web",
+                   "plans": ["desktop"], "previous": None}
         gate = Barrier(2)
         at = self.w.at
         root = self.w.root
@@ -180,16 +190,16 @@ class Releases(unittest.TestCase):
     def test_replacement_can_supersede_but_never_roll_back_after_withdrawal(self):
         base = self.w.register(self.w.specimen(partner=True))
         first = self.w.scan("partner-first", channel="partner-review")
-        before = self.w.run("publisher", "issue-release", {"id": "before", "scan": first["id"], "previous": None})
-        self.w.register(self.w.revision(base, partner=True))
+        before = _issue(self.w, "before", first)
+        revised = self.w.register(self.w.revision(base, partner=True))
         self.w.at += 1
         second = self.w.scan("partner-second", revision=2, channel="partner-review")
-        after = self.w.run("publisher", "issue-release", {
-            "id": "after", "scan": second["id"], "previous": before["digest"],
-        })
+        after = _issue(self.w, "after", second, package=revised["id"], revision=2,
+                       previous=before["digest"])
         self.w.run("admin", "revoke-release", {"id": after["id"], "reason": "合成撤回"})
         self.w.rejects("conflict", "publisher", "issue-release", {
-            "id": "backwards", "scan": first["id"], "previous": None,
+            "id": "backwards", "package": "winter-river", "revision": 1,
+            "channel": "partner-review", "plans": ["desktop"], "previous": None,
         })
         page = self.w.run("publisher", "release-history", {
             "channel": "partner-review", "package": "winter-river", "limit": 1,

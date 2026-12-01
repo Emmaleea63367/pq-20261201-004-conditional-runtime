@@ -45,15 +45,17 @@ class World:
         if not partner:
             body["routes"] = [row for row in body["routes"] if row["channel"] == "public-web"]
         if clean:
-            body["routes"][0]["assets"] = ["captions/main.txt"]
+            for route in body["routes"]:
+                route["assets"] = ["captions/main.txt"]
         return body
 
     def register(self, body=None):
         return self.run("editor", "register-package", self.specimen() if body is None else body)
 
-    def scan(self, id_value, *, revision=1, channel="public-web", package="winter-river"):
+    def scan(self, id_value, *, revision=1, channel="public-web", package="winter-river",
+             plan="desktop", label=None):
         return self.run("analyst", "scan-package", {
-            "id": id_value, "package": package, "channel": channel, "revision": revision,
+            "id": id_value, "package": package, "channel": channel, "revision": revision, "plan": plan,
         })
 
     def revision(self, parent, *, fixed=False, partner=False):
@@ -70,12 +72,9 @@ class World:
         })
         return self.feed
 
-    def candidate(self, problem=None):
+    def candidate(self):
         initial = self.register()
         source = self.scan("initial")
-        finding = source["findings"][0]
-        if problem is not None:
-            problem.update(finding)
         fixed = self.revision(initial, fixed=True)
         candidate = self.register(fixed)
         self.at += 1
@@ -83,5 +82,8 @@ class World:
 
     def released(self, id_value="release"):
         candidate, scan = self.candidate()
-        issued = self.run("publisher", "issue-release", {"id": id_value, "scan": scan["id"], "previous": None})
+        issued = self.run("publisher", "issue-release", {
+            "id": id_value, "package": candidate["id"], "revision": candidate["revision"],
+            "channel": scan["channel"], "plans": [scan["plan"]], "previous": None,
+        })
         return candidate, issued

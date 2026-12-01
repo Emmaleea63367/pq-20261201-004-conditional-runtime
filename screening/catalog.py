@@ -136,6 +136,7 @@ def classification(notice, component):
     return "affected"
 
 
+
 def history(desk, actor, _at, body):
     fields(body, ("id",), ("limit", "below"))
     id_value = identifier(body["id"], "公告")

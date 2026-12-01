@@ -37,7 +37,13 @@
       "allow_exceptions": true,
       "exception_limit": 900,
       "catalog_max_age": 7200,
-      "scan_max_age": 3600
+      "scan_max_age": 3600,
+      "settings": {
+        "caption_source": "sidecar",
+        "metadata_source": "sidecar",
+        "inline_workbook": false,
+        "remote_fetch": false
+      }
     },
     {
       "id": "partner-review",
@@ -49,7 +55,13 @@
       "allow_exceptions": true,
       "exception_limit": 900,
       "catalog_max_age": 7200,
-      "scan_max_age": 3600
+      "scan_max_age": 3600,
+      "settings": {
+        "caption_source": "sidecar",
+        "metadata_source": "sidecar",
+        "inline_workbook": false,
+        "remote_fetch": false
+      }
     }
   ],
   "feed": {
@@ -71,7 +83,8 @@
           }
         ],
         "roles": [
-          "caption-reader"
+          "caption-reader",
+          "metadata-reader"
         ],
         "features": [
           "timed-text"
@@ -115,21 +128,92 @@
         "version": "1.0.0",
         "role": "player",
         "requirements": [
-          "caption-runtime"
+          "sidecar-loader",
+          "embedded-reader",
+          "legacy-reader",
+          "metadata-reader"
         ],
         "features": [],
-        "build": "6cc6348c73f6ae0f21fe08eabfb39803044abfe2ecf024416ea4fe302a7bd6fa"
+        "build": "4ee8e7b0a6e747459e59cbcc5f69abf2a4a36e534ef662c388d01769e87462f1"
+      },
+      {
+        "id": "sidecar-loader",
+        "product": "caption-sandbox",
+        "version": "1.7.1",
+        "role": "caption-reader",
+        "requirements": [
+          "caption-runtime"
+        ],
+        "features": [
+          "timed-text"
+        ],
+        "build": "62ffeded89ff8d853a13b6c51016af05ebd53cbc990f8a431e4988fc35c74473",
+        "activation": "conditional",
+        "conditions": {
+          "caption_source": "sidecar"
+        }
       },
       {
         "id": "caption-runtime",
-        "product": "caption-sandbox",
+        "product": "caption-codec",
         "version": "1.7.1",
+        "role": "support",
+        "requirements": [],
+        "features": [
+          "timed-text"
+        ],
+        "build": "96374515c6cb9da087b7ba68e4e61b463afd25bb7a68d93b1f532f6dbcd12ef5",
+        "activation": "conditional",
+        "conditions": {
+          "caption_source": "sidecar"
+        }
+      },
+      {
+        "id": "embedded-reader",
+        "product": "viewport-embed",
+        "version": "2.0.0",
+        "role": "caption-reader",
+        "requirements": [
+          "caption-runtime"
+        ],
+        "features": [
+          "timed-text"
+        ],
+        "build": "9458590d1ce574bd99b7bb124a42b667e8573c4163358b976b9f24560e61324f",
+        "activation": "conditional",
+        "conditions": {
+          "caption_source": "embedded"
+        }
+      },
+      {
+        "id": "legacy-reader",
+        "product": "caption-sandbox",
+        "version": "1.6.0",
         "role": "caption-reader",
         "requirements": [],
         "features": [
           "timed-text"
         ],
-        "build": "01a0f42078cd841938f794fde17e596aa2c7ea60f21ea0c7dd07a2bea43c738a"
+        "build": "ebb85964e81d13553068219c33c50b23775bcd3d9009776eebe82296db3e945f",
+        "activation": "conditional",
+        "conditions": {
+          "caption_source": "embedded"
+        }
+      },
+      {
+        "id": "metadata-reader",
+        "product": "caption-sandbox",
+        "version": "1.9.0",
+        "role": "caption-reader",
+        "requirements": [],
+        "features": [
+          "timed-text"
+        ],
+        "build": "f05503d058ab9d8fa96a9569c7ef2b95ee0c1f1fe8ff11778e831a449d3b1e06",
+        "activation": "conditional",
+        "conditions": {
+          "metadata_source": "embedded"
+        }
       },
       {
         "id": "safe-preview",
@@ -138,7 +222,7 @@
         "role": "player",
         "requirements": [],
         "features": [],
-        "build": "49c07d5c941fc174c072bfd18c3743b9ba6f561d2f56afac838a35706118e320"
+        "build": "8375de4bddbd72a6314b54b9abf8357e21685025224133ad4f52f3aa648aeec4"
       }
     ],
     "routes": [
@@ -151,8 +235,71 @@
           "captions/main.txt",
           "production/worksheet.txt"
         ],
-        "remote_fetch": false,
-        "inline_workbook": false
+        "profiles": [
+          {
+            "id": "sidecar-captions",
+            "label": "字幕取自旁挂字幕文件",
+            "settings": {
+              "caption_source": "sidecar"
+            }
+          },
+          {
+            "id": "embedded-captions",
+            "label": "字幕取自内嵌容器",
+            "settings": {
+              "caption_source": "embedded"
+            }
+          },
+          {
+            "id": "embedded-metadata",
+            "label": "元数据改由容器内读取",
+            "settings": {
+              "metadata_source": "embedded"
+            }
+          }
+        ],
+        "allowed": [
+          {
+            "name": "desktop",
+            "profiles": [
+              {
+                "profile": "sidecar-captions",
+                "review": "reviewed"
+              }
+            ]
+          },
+          {
+            "name": "embed",
+            "profiles": [
+              {
+                "profile": "embedded-captions",
+                "review": "reviewed"
+              }
+            ]
+          },
+          {
+            "name": "metadata-toggle",
+            "profiles": [
+              {
+                "profile": "sidecar-captions",
+                "review": "reviewed"
+              },
+              {
+                "profile": "embedded-metadata",
+                "review": "reviewed"
+              }
+            ]
+          },
+          {
+            "name": "embed-unverified",
+            "profiles": [
+              {
+                "profile": "embedded-captions",
+                "review": "provisional"
+              }
+            ]
+          }
+        ]
       },
       {
         "channel": "partner-review",
@@ -163,14 +310,45 @@
           "captions/main.txt",
           "production/worksheet.txt"
         ],
-        "remote_fetch": false,
-        "inline_workbook": false
+        "profiles": [
+          {
+            "id": "sidecar-captions",
+            "label": "字幕取自旁挂字幕文件",
+            "settings": {
+              "caption_source": "sidecar"
+            }
+          }
+        ],
+        "allowed": [
+          {
+            "name": "desktop",
+            "profiles": [
+              {
+                "profile": "sidecar-captions",
+                "review": "reviewed"
+              }
+            ]
+          }
+        ]
       }
     ]
   },
   "fixed_component": {
+    "id": "sidecar-loader",
+    "product": "caption-sandbox",
     "version": "2.0.0",
-    "build": "006f4a2f90f3b8c6cbcb7d00b8ac7b3b03286dc4d3be0b87f50c2ba60e500cc3"
+    "build": "0489e2fe0c3f47667479568fa49a681e127ecb9d93fdf856a13a5e1a59710958",
+    "role": "caption-reader",
+    "requirements": [
+      "caption-runtime"
+    ],
+    "features": [
+      "timed-text"
+    ],
+    "activation": "conditional",
+    "conditions": {
+      "caption_source": "sidecar"
+    }
   },
   "later_notice": {
     "id": "sandbox-caption-lifecycle",
@@ -182,7 +360,7 @@
     "title": "虚构字幕组件独立维护公告",
     "ranges": [
       {
-        "start": "2.0.0",
+        "start": "1.0.0",
         "end": "2.1.0"
       }
     ],
@@ -193,5 +371,25 @@
       "timed-text"
     ],
     "backports": []
+  },
+  "fixed_embedded": {
+    "id": "legacy-reader",
+    "product": "caption-sandbox",
+    "version": "2.2.0",
+    "build": "9e6edd08737d5342b2e934c5ceb52d721e7a77d9ed18a6e16c1de1b4b2eb7f32",
+    "role": "caption-reader",
+    "requirements": [],
+    "features": [
+      "timed-text"
+    ],
+    "activation": "conditional",
+    "conditions": {
+      "caption_source": "embedded"
+    }
+  },
+  "later_fixed_builds": {
+    "caption-runtime": "9c12f1273076ecca78607708ea13610d8b2644817c7532e81b3d09ae6e0bdd9b",
+    "metadata-reader": "c0e78c315794612c11253428f8e050b7371e1588c3cb34e205fc1aaf20f99b3d",
+    "sidecar-loader": "6983a104700970b82b5e66c13ecdca96ce7cb26c83fd3e10f057587200dab5ae"
   }
 }

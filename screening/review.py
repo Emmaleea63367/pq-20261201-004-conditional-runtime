@@ -54,6 +54,7 @@ def request_exception(desk, actor, at, body):
          "integrity", "例外申请的发行包与扫描对应的内容不符")
     document = {
         "package_digest": body["package_digest"],
+        "plan": json.loads(scan["result"]).get("plan"),
         "expires": integer(body["expires"], "例外到期"),
         "justification": text(body["justification"], "申请原因"),
         "control": text(body["control"], "暂行管控说明"),

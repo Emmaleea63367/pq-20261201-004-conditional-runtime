@@ -39,7 +39,8 @@ CREATE TABLE advisories (
 );
 CREATE TABLE scans (
   id TEXT PRIMARY KEY, package TEXT NOT NULL, package_revision INTEGER NOT NULL,
-  channel TEXT NOT NULL REFERENCES channels(id), policy_revision INTEGER NOT NULL,
+  channel TEXT NOT NULL REFERENCES channels(id), plan TEXT NOT NULL,
+  policy_revision INTEGER NOT NULL,
   catalog_sequence INTEGER NOT NULL, result TEXT NOT NULL, checked_at INTEGER NOT NULL,
   FOREIGN KEY(package,package_revision) REFERENCES packages(id,revision)
 );

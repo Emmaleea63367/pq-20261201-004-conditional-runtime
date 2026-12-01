@@ -13,9 +13,10 @@ class Detection(unittest.TestCase):
     def setUp(self):
         self.w = World(self)
 
-    def test_shared_manifest_yields_different_evidence_by_channel(self):
+    def test_shared_manifest_yields_different_evidence_by_channel_and_plan(self):
         self.w.register(self.w.specimen(partner=True, clean=False))
         public = self.w.scan("open")
+        switched = self.w.scan("switched", plan="embed")
         partner = self.w.scan("partner", channel="partner-review")
         self.assertEqual(
             {row["category"] for row in public["findings"]},
@@ -24,63 +25,75 @@ class Detection(unittest.TestCase):
         self.assertEqual(partner["findings"], [])
         self.assertEqual(partner["excluded_components"][0]["result"], "not-reachable")
         component = next(item for item in public["findings"] if item["category"] == "component-advisory")
+        self.assertEqual(component["subject"], "sidecar-loader")
         trace = self.w.run("analyst", "trace-finding", {"scan": "open", "finding": component["id"]})
-        self.assertEqual(trace["basis"]["trail"], ["web-player", "caption-runtime"])
+        self.assertEqual(trace["basis"]["trail"], ["web-player", "sidecar-loader"])
         self.assertEqual(trace["basis"]["notice"]["revision"], 1)
         self.assertNotIn("制作组", json.dumps(trace, ensure_ascii=False))
+        # 切换字幕来源后，备用组件才被启用，结论与路径随之改变。
+        fallback = next(item for item in switched["findings"] if item["category"] == "component-advisory")
+        self.assertEqual(fallback["subject"], "legacy-reader")
+        self.assertEqual(fallback["evidence"]["trail"], ["web-player", "legacy-reader"])
+        self.assertNotEqual(public["variant_digest"], switched["variant_digest"])
 
     def test_exact_backport_does_not_cover_same_version_other_build(self):
         advisory = copy.deepcopy(self.w.case["feed"]["notices"][0])
         intended = self.w.specimen()
-        instance = intended["components"][1]
+        loader = next(item for item in intended["components"] if item["id"] == "sidecar-loader")
         advisory["revision"] = 2
         advisory["backports"] = [{
-            "version": instance["version"],
-            "build": instance["build"],
+            "version": loader["version"],
+            "build": loader["build"],
             "reference": "fix-review",
         }]
         self.w.notice_update(advisory)
         first = self.w.register(intended)
         matched = self.w.scan("match")
-        self.assertFalse(matched["findings"])
-        self.assertEqual(matched["excluded_components"][0]["result"], "confirmed-backport")
+        loader_row = next(item for item in matched["excluded_components"] if item["component"] == "sidecar-loader")
+        self.assertEqual(loader_row["result"], "confirmed-backport")
+        self.assertEqual(matched["findings"], [])
         revised = self.w.revision(first)
-        revised["components"][1]["build"] = hash_text("合成构建二")
+        target = next(item for item in revised["components"] if item["id"] == "sidecar-loader")
+        target["build"] = hash_text("合成构建二")
         self.w.register(revised)
         mismatch = self.w.scan("mismatch", revision=2)
-        self.assertEqual(len(mismatch["findings"]), 1)
-        self.assertEqual(mismatch["findings"][0]["evidence"]["version"], instance["version"])
-        self.assertEqual(mismatch["findings"][0]["evidence"]["build"], revised["components"][1]["build"])
+        altered = next(item for item in mismatch["findings"] if item["subject"] == "sidecar-loader")
+        self.assertEqual(altered["evidence"]["version"], loader["version"])
+        self.assertEqual(altered["evidence"]["build"], target["build"])
 
     def test_version_upper_bound_and_feature_change(self):
         first = self.w.register()
         old = self.w.scan("old")
         self.assertEqual(len(old["findings"]), 1)
         revised = self.w.revision(first)
-        revised["components"][1]["features"] = []
+        next(item for item in revised["components"] if item["id"] == "sidecar-loader")["features"] = []
         second = self.w.register(revised)
         new = self.w.scan("no-feature", revision=2)
-        self.assertEqual(new["excluded_components"][0]["result"], "feature-disabled")
+        excluded = {(row["component"], row["result"]) for row in new["excluded_components"]}
+        self.assertIn(("sidecar-loader", "feature-disabled"), excluded)
         compared = self.w.run("analyst", "compare-scans", {"prior": old["id"], "next": new["id"]})
-        self.assertEqual(compared["changes"][0]["reason"], "feature-disabled")
+        self.assertTrue(any(row["reason"] == "feature-disabled" for row in compared["changes"]))
         third = copy.deepcopy(revised)
         third.update(revision=3, parent=second["digest"])
-        third["components"][1]["features"] = ["timed-text"]
-        third["components"][1].update(self.w.case["fixed_component"])
+        for item in third["components"]:
+            if item["id"] == "sidecar-loader":
+                item["features"] = ["timed-text"]
+                item.update(self.w.case["fixed_component"])
         self.w.register(third)
         end = self.w.scan("end", revision=3)
         self.assertFalse(end["findings"])
-        self.assertFalse(end["excluded_components"])
+        self.assertFalse([row for row in end["excluded_components"]
+                          if row["result"] not in {"not-reachable"}])
 
     def test_malformed_bundle_does_not_create_package_or_journal_entry(self):
         base = self.w.specimen()
         original = self.w.desk.scalar("SELECT COUNT(*) FROM journal")
         variants = []
         loop = copy.deepcopy(base)
-        loop["components"][1]["requirements"] = ["web-player"]
+        next(item for item in loop["components"] if item["id"] == "sidecar-loader")["requirements"] = ["web-player"]
         variants.append((loop, "integrity"))
         missing = copy.deepcopy(base)
-        missing["components"][0]["requirements"] = ["missing-module"]
+        next(item for item in missing["components"] if item["id"] == "web-player")["requirements"] = ["missing-module"]
         variants.append((missing, "integrity"))
         forged = copy.deepcopy(base)
         forged["assets"][0]["content"] = "修改后的同名素材"
@@ -91,6 +104,14 @@ class Detection(unittest.TestCase):
         badname = copy.deepcopy(base)
         badname["assets"][0]["name"] = "../unsafe.txt"
         variants.append((badname, "format"))
+        unknown = copy.deepcopy(base)
+        unknown["routes"][0]["profiles"][0]["settings"]["caption_source"] = "network"
+        variants.append((unknown, "format"))
+        incomplete = copy.deepcopy(base)
+        incomplete["routes"][0]["allowed"].append({"name": "loose", "profiles": [
+            {"profile": "sidecar-captions", "review": "reviewed"}]})
+        incomplete["routes"][0]["allowed"][-1]["profiles"][0]["profile"] = "missing-profile"
+        variants.append((incomplete, "integrity"))
         for data, error in variants:
             with self.subTest(error=error):
                 self.w.rejects(error, "editor", "register-package", data)
@@ -110,7 +131,7 @@ class Detection(unittest.TestCase):
         self.assertTrue(replay["replayed"])
         self.assertEqual(replay["digest"], stored["digest"])
         rejected = copy.deepcopy(original)
-        rejected["routes"][0]["remote_fetch"] = True
+        rejected["routes"][0]["profiles"][0]["settings"]["remote_fetch"] = True
         self.w.rejects("conflict", "editor", "register-package", rejected)
 
     def test_feed_batch_failure_is_atomic_and_retries_keep_original(self):
@@ -139,10 +160,15 @@ class Detection(unittest.TestCase):
             "package": "winter-river", "revision": 1, "channel": "partner-review",
         })
         public = self.w.run("regional", "package-surface", {
-            "package": "winter-river", "revision": 1, "channel": "public-web",
+            "package": "winter-river", "revision": 1, "channel": "public-web", "plan": "desktop",
         })
         self.assertEqual(public["files"][0]["name"], "captions/main.txt")
+        self.assertEqual(public["settings"]["caption_source"], "sidecar")
         self.assertNotIn("directory", public)
+        self.w.rejects("scope", "regional", "scan-package", {
+            "id": "unlisted", "package": "winter-river", "revision": 1,
+            "channel": "public-web", "plan": "not-a-plan",
+        })
 
     def test_json_duplicate_fields_and_invalid_unicode(self):
         with tempfile.TemporaryDirectory() as root:
@@ -165,8 +191,8 @@ class Detection(unittest.TestCase):
             "package": self.w.specimen(partner=True),
             "catalogue_digest": self.w.feed["digest"],
             "plans": [
-                {"id": "public-check", "channel": "public-web", "policy": 1},
-                {"id": "partner-check", "channel": "partner-review", "policy": 2},
+                {"id": "public-check", "channel": "public-web", "plan": "desktop", "policy": 1},
+                {"id": "partner-check", "channel": "partner-review", "plan": "desktop", "policy": 2},
             ],
         }
         self.w.rejects("conflict", "editor", "submit-package", spec)
@@ -182,3 +208,22 @@ class Detection(unittest.TestCase):
         self.assertEqual(self.w.desk.scalar("SELECT COUNT(*) FROM scans"), 2)
         spec["package"]["show"] = "不同节目"
         self.w.rejects("conflict", "editor", "submit-package", spec)
+
+    def test_multi_channel_intake_can_cover_one_of_several_plans(self):
+        spec = {
+            "id": "partial",
+            "package": self.w.specimen(partner=True),
+            "catalogue_digest": self.w.feed["digest"],
+            "plans": [
+                {"id": "public-check", "channel": "public-web", "plan": "desktop", "policy": 1},
+                {"id": "partner-check", "channel": "partner-review", "plan": "desktop", "policy": 1},
+            ],
+        }
+        result = self.w.run("editor", "submit-package", spec)
+        public = next(row for row in result["scans"] if row["channel"] == "public-web")
+        self.assertEqual(public["plan"], "desktop")
+        self.assertEqual(public["unknown"], ["embed-unverified"])
+        incomplete = copy.deepcopy(spec)
+        incomplete["id"] = "duplicate-channel"
+        incomplete["plans"][1] = {"id": "other", "channel": "public-web", "plan": "embed", "policy": 1}
+        self.w.rejects("scope", "editor", "submit-package", incomplete)

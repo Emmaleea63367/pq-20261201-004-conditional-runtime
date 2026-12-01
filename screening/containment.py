@@ -6,28 +6,43 @@ from . import catalog, detect, package, policy, release
 from .input import digest, encode, fields, hash_record, identifier, integer, need, text
 
 
+def _components_for(desk, bundle, channel, rule, notice, feed, name):
+    result = detect.evaluate({"digest": ""}, bundle, channel, rule, feed, [notice], name)
+    return sorted(finding["id"] for finding in result["findings"]
+                  if finding["category"] == "component-advisory")
+
+
 def _active(desk, channel, rule, notice, feed):
     result = []
     for row in desk.rows(
         "SELECT * FROM releases WHERE channel=? AND retired_at IS NULL ORDER BY package",
         channel,
     ):
-        scan = desk.find("SELECT * FROM scans WHERE id=?", (row["scan"],), "已发件审查")
-        pkg, bundle = package.load(desk, row["package"], scan["package_revision"])
-        assessment = detect.evaluate(pkg, bundle, channel, rule, feed, [notice])
-        affected = sorted(
-            finding["id"]
-            for finding in assessment["findings"]
-            if finding["category"] == "component-advisory"
-        )
-        if affected:
+        content = json.loads(row["body"])
+        pkg, bundle = package.load(desk, content["package"], content["revision"])
+        affected = {}
+        for item in content["plans"]:
+            hits = _components_for(desk, bundle, channel, rule, notice, feed, item["plan"])
+            if hits:
+                affected[item["plan"]] = hits
+        unknown = {}
+        for name in content["unknown_plans"]:
+            hits = _components_for(desk, bundle, channel, rule, notice, feed, name)
+            if hits:
+                unknown[name] = hits
+        if affected or unknown:
+            findings = sorted({key for hits in affected.values() for key in hits}
+                              | {key for hits in unknown.values() for key in hits})
             result.append({
                 "id": row["id"],
                 "package": row["package"],
-                "revision": scan["package_revision"],
+                "revision": content["revision"],
                 "issued_at": row["issued_at"],
                 "release_digest": row["digest"],
-                "findings": affected,
+                "findings": findings,
+                "affected_plans": sorted(affected),
+                "unknown_affected_plans": sorted(unknown),
+                "status": "affected" if affected else "indeterminate",
             })
     return result
 

@@ -1,4 +1,4 @@
-"""记录修复过程，直至原发现得到独立核验。"""
+"""记录修复过程，直至原发现得到独立核验，并确认覆盖所有相关配置变体。"""
 
 import json
 
@@ -6,17 +6,17 @@ from . import catalog, detect, package, policy
 from .input import choose, digest, encode, fields, identifier, integer, need, text
 
 
-KINDS = ("upgrade", "backport", "remove-component", "disable-feature",
+KINDS = ("upgrade", "backport", "remove-component", "disable-feature", "disable-setting",
          "restrict-asset", "remove-asset", "disable-route-setting")
 
 
 def _matching(kind, finding):
     category = finding["category"]
     if category == "component-advisory":
-        return kind in {"upgrade", "backport", "remove-component", "disable-feature"}
+        return kind in {"upgrade", "backport", "remove-component", "disable-feature", "disable-setting"}
     if category in {"audience-exposure", "workbook-exposure"}:
         return kind in {"restrict-asset", "remove-asset"}
-    return kind == "disable-route-setting"
+    return kind in {"disable-setting", "disable-route-setting"}
 
 
 def create(desk, actor, at, body):
@@ -62,10 +62,15 @@ def _open(row):
     need(row["closed_at"] is None and row["dropped_at"] is None, "state", "修复单已经收口")
 
 
+def _settings(bundle, scan):
+    return package.plan(bundle, scan["channel"], json.loads(scan["result"])["plan"])["settings"]
+
+
 def _check_change(desk, base, newer, finding, kind):
     _, after = package.load(desk, newer["package"], newer["package_revision"])
     _, before = package.load(desk, base["package"], base["package_revision"])
     channel = base["channel"]
+    selected = _settings(after, newer)
     item = finding["subject"]
     evidence = finding["evidence"]
     if finding["category"] == "component-advisory":
@@ -76,7 +81,7 @@ def _check_change(desk, base, newer, finding, kind):
             (evidence["advisory"], evidence["notice_revision"]), "原始公告",
         )["body"])
         if kind == "remove-component":
-            still_reached = package.reachability(after, channel)
+            still_reached = package.variant_components(after, channel, selected)
             candidates = [after["components"][key] for key in still_reached]
             need(item not in still_reached and not any(
                 catalog.classification(notice, component) == "affected" for component in candidates
@@ -104,6 +109,10 @@ def _check_change(desk, base, newer, finding, kind):
                 "缺少精确构建的受信回补依据",
             )
             return "exact-build-backport"
+        if kind == "disable-setting":
+            need(item not in package.variant_components(after, channel, selected),
+                 "repair", "当前配置下原组件仍然可达")
+            return "setting-disabled"
         need(catalog.classification(notice, current) == "feature-disabled",
              "repair", "预定限制的组件能力仍然启用，或变动改变了原核验范围")
         return "feature-disabled"
@@ -120,9 +129,11 @@ def _check_change(desk, base, newer, finding, kind):
         if finding["category"] == "workbook-exposure":
             need(revised["kind"] != "worksheet", "repair", "制作工作簿仍混在发行对象中")
         return "asset-replaced"
-    setting = "remote_fetch" if finding["category"] == "remote-loading" else "inline_workbook"
-    need(after["routes"][channel][setting] is False, "repair", "仍未关闭对应发行设置")
-    return "route-setting-disabled"
+    setting = finding["evidence"].get("setting")
+    if setting is None:
+        setting = "remote_fetch" if finding["category"] == "remote-loading" else "inline_workbook"
+    need(selected[setting] is False, "repair", "仍未关闭对应设置")
+    return "setting-disabled"
 
 
 def _verify_candidate(desk, row, base, candidate, kind):
@@ -135,13 +146,18 @@ def _verify_candidate(desk, row, base, candidate, kind):
     )
     finding = detect.finding(desk, base, row["finding"])
     reason = _check_change(desk, base, candidate, finding, kind)
-    competing = [
+    conflicts = [
         result for result in json.loads(candidate["result"])["findings"]
         if result["blocking"] and result["subject"] == finding["subject"]
         and result["category"] == finding["category"]
     ]
-    need(not competing, "repair", "候选扫描对原对象仍有同类阻断发现")
+    need(not conflicts, "repair", "候选扫描对原对象仍有同类阻断发现")
     return reason
+
+
+def _candidate_plan(base, candidate):
+    """配置相关的发现只能在同一配置变体下核验，切换配置不能借旧结论收口。"""
+    return json.loads(candidate["result"]).get("plan") == json.loads(base["result"]).get("plan")
 
 
 def submit(desk, actor, at, body):
@@ -152,6 +168,7 @@ def submit(desk, actor, at, body):
     owner, _ = package.load(desk, candidate["package"], candidate["package_revision"])
     need(owner["owner"] == actor.id, "permissions", "候选须由相应发行包维护人提交")
     need(at >= max(candidate["checked_at"], row["opened_at"]), "time", "候选登记时点太早")
+    need(_candidate_plan(base, candidate), "scope", "候选扫描须覆盖原发现所在的配置变体")
     reason = _verify_candidate(desk, row, base, candidate, resolution["kind"])
     if row["candidate"] is not None:
         earlier = detect.details(desk, actor, row["candidate"])
@@ -183,6 +200,7 @@ def confirm(desk, actor, at, body):
          and rule["revision"] == candidate["policy_revision"],
          "stale", "修复复核需要按当前策略与公告重新扫描")
     reason = _verify_candidate(desk, row, base, candidate, resolution["kind"])
+    need(_candidate_plan(base, candidate), "scope", "修复复核须在同一配置变体下完成")
     desk.change("UPDATE repairs SET closed_by=?,closed_at=?,close_note=? WHERE id=?", actor.id, at, note, row["id"])
     desk.event(actor, at, "confirm-repair", row["id"], candidate=candidate["id"], evidence=reason)
     return {"id": row["id"], "closed": True, "candidate": candidate["id"], "evidence": reason}

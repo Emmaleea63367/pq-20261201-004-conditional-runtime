@@ -130,7 +130,9 @@ class RepairAndAudit(unittest.TestCase):
         })
         findings = routes["items"][0]["findings"]
         self.assertEqual(findings[0]["id"], exposure["items"][0]["newly_blocking"][0])
-        self.assertEqual(findings[0]["evidence"]["trail"][-1], "caption-runtime")
+        self.assertEqual(findings[0]["evidence"]["trail"][-1], "sidecar-loader")
+        self.assertEqual(findings[0]["plan"], "desktop")
+        self.assertEqual(routes["items"][0]["unknown_plans"], ["embed", "embed-unverified", "metadata-toggle"])
 
     def test_cli_emits_private_result_and_never_overwrites_existing(self):
         self.w.at = int(time.time()) - 3
@@ -158,6 +160,9 @@ class RepairAndAudit(unittest.TestCase):
         result = exercise(Path(self.w.temp.name) / "second-desk", self.w.case)
         self.assertEqual(result["initial_public_blockers"], 3)
         self.assertEqual(result["verified_public_files"], ["captions/main.txt"])
+        self.assertEqual(result["released_plans"], ["desktop"])
+        self.assertIn("embed-unverified", result["unknown_plans"])
         self.assertEqual(result["withdrawn"], "public-copy")
+        self.assertEqual(result["republished"], "public-copy-again")
         self.assertGreaterEqual(result["audit_entries"], 20)
         self.assertTrue(DEFAULT_CASE.is_file())
