@@ -1,0 +1,197 @@
+{
+  "desk": {
+    "desk": "documentary-review",
+    "admin": "admin",
+    "organization": "security-team"
+  },
+  "members": [
+    {
+      "id": "editor",
+      "role": "editor",
+      "organization": "studio"
+    },
+    {
+      "id": "analyst",
+      "role": "analyst",
+      "organization": "review-team"
+    },
+    {
+      "id": "publisher",
+      "role": "publisher",
+      "organization": "distribution"
+    },
+    {
+      "id": "auditor",
+      "role": "auditor",
+      "organization": "oversight"
+    }
+  ],
+  "policies": [
+    {
+      "id": "public-web",
+      "revision": 1,
+      "audience": "public",
+      "minimum_block": "high",
+      "allow_remote": false,
+      "allow_workbook": false,
+      "allow_exceptions": true,
+      "exception_limit": 900,
+      "catalog_max_age": 7200,
+      "scan_max_age": 3600
+    },
+    {
+      "id": "partner-review",
+      "revision": 1,
+      "audience": "partner",
+      "minimum_block": "high",
+      "allow_remote": false,
+      "allow_workbook": true,
+      "allow_exceptions": true,
+      "exception_limit": 900,
+      "catalog_max_age": 7200,
+      "scan_max_age": 3600
+    }
+  ],
+  "feed": {
+    "sequence": 1,
+    "previous": null,
+    "notices": [
+      {
+        "id": "sandbox-caption-bounds",
+        "revision": 1,
+        "product": "caption-sandbox",
+        "family": "input-validation",
+        "severity": "high",
+        "status": "active",
+        "title": "虚构字幕组件的受控输入边界公告",
+        "ranges": [
+          {
+            "start": "1.0.0",
+            "end": "2.0.0"
+          }
+        ],
+        "roles": [
+          "caption-reader"
+        ],
+        "features": [
+          "timed-text"
+        ],
+        "backports": []
+      }
+    ]
+  },
+  "package": {
+    "id": "winter-river",
+    "revision": 1,
+    "parent": null,
+    "show": "河边的冬天（合成节目）",
+    "assets": [
+      {
+        "name": "captions/main.txt",
+        "kind": "captions",
+        "classification": "public",
+        "content": "照相人清理了河边的旧船桨。",
+        "sha256": "bd7118224308d9ada1f0affad1669a20602b3f50978fa0c57318586837da6db3"
+      },
+      {
+        "name": "production/worksheet.txt",
+        "kind": "worksheet",
+        "classification": "partner",
+        "content": "合成制作组复核条目 014，无真实人员资料。",
+        "sha256": "8bae880fcff6f1aa254dc1e659f8ad9757ab5f2411d89c5a5d7ece30cb402451"
+      },
+      {
+        "name": "capture/private-note.txt",
+        "kind": "metadata",
+        "classification": "internal",
+        "content": "独立保管的演练备注。",
+        "sha256": "5b8ce015b788a400ae478075150082b95411864b410997d1e220e1182b6351c7"
+      }
+    ],
+    "components": [
+      {
+        "id": "web-player",
+        "product": "paper-player",
+        "version": "1.0.0",
+        "role": "player",
+        "requirements": [
+          "caption-runtime"
+        ],
+        "features": [],
+        "build": "6cc6348c73f6ae0f21fe08eabfb39803044abfe2ecf024416ea4fe302a7bd6fa"
+      },
+      {
+        "id": "caption-runtime",
+        "product": "caption-sandbox",
+        "version": "1.7.1",
+        "role": "caption-reader",
+        "requirements": [],
+        "features": [
+          "timed-text"
+        ],
+        "build": "01a0f42078cd841938f794fde17e596aa2c7ea60f21ea0c7dd07a2bea43c738a"
+      },
+      {
+        "id": "safe-preview",
+        "product": "paper-player",
+        "version": "1.0.0",
+        "role": "player",
+        "requirements": [],
+        "features": [],
+        "build": "49c07d5c941fc174c072bfd18c3743b9ba6f561d2f56afac838a35706118e320"
+      }
+    ],
+    "routes": [
+      {
+        "channel": "public-web",
+        "entries": [
+          "web-player"
+        ],
+        "assets": [
+          "captions/main.txt",
+          "production/worksheet.txt"
+        ],
+        "remote_fetch": false,
+        "inline_workbook": false
+      },
+      {
+        "channel": "partner-review",
+        "entries": [
+          "safe-preview"
+        ],
+        "assets": [
+          "captions/main.txt",
+          "production/worksheet.txt"
+        ],
+        "remote_fetch": false,
+        "inline_workbook": false
+      }
+    ]
+  },
+  "fixed_component": {
+    "version": "2.0.0",
+    "build": "006f4a2f90f3b8c6cbcb7d00b8ac7b3b03286dc4d3be0b87f50c2ba60e500cc3"
+  },
+  "later_notice": {
+    "id": "sandbox-caption-lifecycle",
+    "revision": 1,
+    "product": "caption-sandbox",
+    "family": "lifecycle",
+    "severity": "high",
+    "status": "active",
+    "title": "虚构字幕组件独立维护公告",
+    "ranges": [
+      {
+        "start": "2.0.0",
+        "end": "2.1.0"
+      }
+    ],
+    "roles": [
+      "caption-reader"
+    ],
+    "features": [
+      "timed-text"
+    ],
+    "backports": []
+  }
+}
